@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563EB" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="架构师备考" />
+  <meta name="description" content="软考高级系统架构设计师零基础备考站：25周学习计划、零基础软件工程扫盲、197道真题刷题模考、10道案例精讲与26道论文智能审核。" />
+  <title>软考高级 · 系统架构设计师零基础备考站（2027年5月）</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 移动端抽屉遮罩 -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <!-- 侧边导航栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo">架</div>
+        <div class="brand-info">
+          <div class="brand-title">系统架构师备考站</div>
+          <div class="brand-sub">2027.05 · 零基础通关版</div>
+        </div>
+      </div>
+
+      <nav class="nav-menu" id="navMenu">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-icon">📊</span><span>备考总览</span>
+        </button>
+        <button class="nav-item" data-view="beginner">
+          <span class="nav-icon">🧭</span><span>零基础软工扫盲</span>
+          <span class="nav-pill">先看这里</span>
+        </button>
+        <button class="nav-item" data-view="plan">
+          <span class="nav-icon">📅</span><span>25周学习计划</span>
+        </button>
+        <button class="nav-item" data-view="quiz">
+          <span class="nav-icon">✍️</span><span>刷题与模考</span>
+          <span class="nav-count" id="navQuizCount">197</span>
+        </button>
+        <button class="nav-item" data-view="case-essay">
+          <span class="nav-icon">📝</span><span>案例与论文实训</span>
+        </button>
+        <button class="nav-item" data-view="materials">
+          <span class="nav-icon">📚</span><span>备考资料清单</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="countdown-mini">
+          <div class="cd-label">距离 2027年5月考试</div>
+          <div class="cd-days"><span id="sidebarDaysLeft">--</span> <small>天</small></div>
+        </div>
+        <div class="sidebar-actions">
+          <button class="btn-icon-sm" id="btnToggleTheme" title="切换深色/浅色主题">🌓 主题</button>
+          <button class="btn-icon-sm" id="btnExportData" title="导出学习进度备份">💾 备份</button>
+          <button class="btn-icon-sm" id="btnImportData" title="恢复学习进度">📂 恢复</button>
+          <input type="file" id="importFileInput" accept=".json" style="display:none" />
+        </div>
+        <button class="btn-icon-sm" id="btnShareLink" style="width:100%;" title="复制网址分享给好友或手机打开">🔗 复制本站链接分享</button>
+        <div class="privacy-note">进度独立存于本机浏览器，换设备请用「备份/恢复」同步</div>
+      </div>
+    </aside>
+
+    <!-- 移动端顶栏 -->
+    <header class="mobile-header">
+      <button class="mobile-menu-btn" id="mobileMenuBtn" aria-label="打开菜单">☰</button>
+      <div class="mobile-title">系统架构师备考站</div>
+      <div class="mobile-days" id="mobileDaysLeft">--天</div>
+    </header>
+
+    <!-- 主内容区 -->
+    <main class="main-content" id="mainContent">
+      <!-- 视图 1：备考总览 -->
+      <section class="view active" id="view-dashboard"></section>
+
+      <!-- 视图 2：零基础扫盲与抽认卡 -->
+      <section class="view" id="view-beginner"></section>
+
+      <!-- 视图 3：25周学习计划 -->
+      <section class="view" id="view-plan"></section>
+
+      <!-- 视图 4：刷题与模拟考试 -->
+      <section class="view" id="view-quiz"></section>
+
+      <!-- 视图 5：案例与论文实训 -->
+      <section class="view" id="view-case-essay"></section>
+
+      <!-- 视图 6：备考资料清单 -->
+      <section class="view" id="view-materials"></section>
+    </main>
+
+    <!-- 移动端底部快捷导航栏 -->
+    <nav class="mobile-tabbar" id="mobileTabbar" aria-label="快捷导航">
+      <button class="mtab-item active" data-view="dashboard">
+        <span class="mtab-icon">📊</span><span>总览</span>
+      </button>
+      <button class="mtab-item" data-view="beginner">
+        <span class="mtab-icon">🧭</span><span>扫盲</span>
+      </button>
+      <button class="mtab-item" data-view="plan">
+        <span class="mtab-icon">📅</span><span>计划</span>
+      </button>
+      <button class="mtab-item" data-view="quiz">
+        <span class="mtab-icon">✍️</span><span>刷题</span>
+      </button>
+      <button class="mtab-item" data-view="case-essay">
+        <span class="mtab-icon">📝</span><span>案例论文</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast 提示 -->
+  <div class="toast" id="toast"></div>
+
+  <!-- 纯静态数据脚本（兼容本地双击与任意公网静态托管平台） -->
+  <script src="js/data-plan.js"></script>
+  <script src="js/data-beginner.js"></script>
+  <script src="js/data-questions-1.js"></script>
+  <script src="js/data-questions-2.js"></script>
+  <script src="js/data-questions-3.js"></script>
+  <script src="js/data-questions-4.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "软考高级 · 系统架构设计师零基础备考站",
+  "short_name": "架构师备考",
+  "description": "2027年5月软考系统架构设计师零基础通关备考站：25周计划、扫盲课、197道真题刷题、10道案例精讲与26道论文智能审核",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F4F6FA",
+  "theme_color": "#2563EB",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
