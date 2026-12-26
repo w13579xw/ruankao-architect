@@ -28,7 +28,14 @@
     customEssayKeywords: "",
     savedEssays: [], // [{ id, title, topicId, text, score, chars, savedAt }]
     essayChecklist: {}, // { "chk-1": true }
-    readMaterials: {} // { "fileName": true }
+    readMaterials: {}, // { "fileName": true }
+    _meta: {
+      updatedAt: 0,
+      examDateUpdatedAt: 0,
+      essayUpdatedAt: 0,
+      completedTasksTs: {},
+      removedWrongIds: []
+    }
   };
 
   let state = loadState();
@@ -64,21 +71,82 @@
   let essayDomainFilter = "ALL";
   let essayTopicSearch = "";
 
+  // PWA 安装与跨端同步状态
+  let deferredInstallPrompt = null;
+  let syncModalTab = "cloud"; // cloud | link | mobile
+  let cloudSyncTimer = null;
+  let isCloudSyncing = false;
+  let syncPlanOnlyMode = true;
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredClone(defaultState);
-      return { ...structuredClone(defaultState), ...JSON.parse(raw) };
+      const parsed = JSON.parse(raw);
+      return {
+        ...structuredClone(defaultState),
+        ...parsed,
+        _meta: { ...structuredClone(defaultState._meta), ...(parsed._meta || {}) }
+      };
     } catch {
       return structuredClone(defaultState);
     }
   }
 
-  function saveState() {
+  function saveState(triggerCloud = true) {
     try {
+      if (!state._meta) state._meta = structuredClone(defaultState._meta);
+      state._meta.updatedAt = Date.now();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (triggerCloud) scheduleCloudAutoSync();
     } catch (e) {
       console.warn("Save failed:", e);
+    }
+  }
+
+  function updateSyncStatusBadge(text) {
+    const el = document.getElementById("sidebarSyncStatus");
+    if (el) el.textContent = text;
+  }
+
+  function scheduleCloudAutoSync() {
+    if (!window.RK_SYNC) return;
+    const cfg = window.RK_SYNC.loadSyncConfig();
+    if (!cfg.token || !cfg.autoSync) return;
+    clearTimeout(cloudSyncTimer);
+    cloudSyncTimer = setTimeout(() => {
+      runCloudSync(true);
+    }, 2200);
+  }
+
+  async function runCloudSync(silent = false) {
+    if (!window.RK_SYNC || isCloudSyncing) return;
+    const cfg = window.RK_SYNC.loadSyncConfig();
+    if (!cfg.token) return;
+    isCloudSyncing = true;
+    updateSyncStatusBadge("🔄 正在与云端同步...");
+    try {
+      const { mergedState, cfg: nextCfg } = await window.RK_SYNC.syncWithGist(state, cfg);
+      state = mergedState;
+      saveState(false);
+      updateGlobalCounters();
+      updateSyncStatusBadge(`🟢 云端已同步 · ${nextCfg.lastSyncAt}`);
+      if (!silent) {
+        showToast("☁️ 双向同步成功！手机与电脑进度已保持一致");
+      }
+      // 刷新当前视图与弹窗（如果正打开）
+      if (currentView === "dashboard") renderDashboard();
+      else if (currentView === "plan") renderPlan();
+      else if (currentView === "beginner") renderBeginner();
+      else if (currentView === "materials") renderMaterials();
+      if (document.getElementById("syncModalOverlay")?.classList.contains("show")) {
+        renderSyncModal();
+      }
+    } catch (err) {
+      updateSyncStatusBadge("⚠️ 云端同步失败，点此重试");
+      if (!silent) showToast("❌ 同步失败：" + (err.message || err));
+    } finally {
+      isCloudSyncing = false;
     }
   }
 
@@ -297,6 +365,8 @@
     el.querySelector("#examDateInput")?.addEventListener("change", (e) => {
       if (e.target.value) {
         state.examDate = e.target.value;
+        if (!state._meta) state._meta = structuredClone(defaultState._meta);
+        state._meta.examDateUpdatedAt = Date.now();
         saveState();
         updateGlobalCounters();
         renderDashboard();
@@ -308,6 +378,9 @@
       cb.addEventListener("change", () => {
         const tid = row.dataset.dashTask;
         state.completedTasks[tid] = cb.checked;
+        if (!state._meta) state._meta = structuredClone(defaultState._meta);
+        if (!state._meta.completedTasksTs) state._meta.completedTasksTs = {};
+        state._meta.completedTasksTs[tid] = Date.now();
         saveState();
         showToast(cb.checked ? "✅ 已完成该学习任务！" : "已取消勾选");
         renderDashboard();
@@ -404,6 +477,20 @@
           <p class="page-subtitle">专为没有软件工程背景的同学打造：先用大白话听懂核心概念，再刷题事半功倍。</p>
         </div>
       </div>
+      <div class="plan-mobile-bar">
+        <div>
+          <strong style="font-size:14px;">📱 手机端离线下载 & 跨设备实时同步</strong>
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">支持安装为手机桌面 App、一键导入 iPhone/安卓日历提醒，或与电脑端双向同步勾选进度。</div>
+        </div>
+        <div class="plan-mobile-bar-actions">
+          <button class="btn btn-primary btn-sm" id="btnPlanInstallMobile">📲 安装手机端App</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadICS">📅 导入手机日历(.ics)</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadHTML">📄 下载离线计划表</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadMD">📝 导出Markdown</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanOpenSync">☁️ 手机/电脑同步</button>
+        </div>
+      </div>
+
       <div class="tabs">
         <button class="tab-btn ${beginnerTab === 'lessons' ? 'active' : ''}" data-btab="lessons">📖 6堂核心扫盲课</button>
         <button class="tab-btn ${beginnerTab === 'flashcards' ? 'active' : ''}" data-btab="flashcards">🃏 18张易混淆抽认卡（取材自官方易混淆PDF）</button>
@@ -527,6 +614,20 @@
         </div>
       </div>
 
+      <div class="plan-mobile-bar">
+        <div>
+          <strong style="font-size:14px;">📱 手机端离线下载 & 跨设备实时同步</strong>
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">支持安装为手机桌面 App、一键导入 iPhone/安卓日历提醒，或与电脑端双向同步勾选进度。</div>
+        </div>
+        <div class="plan-mobile-bar-actions">
+          <button class="btn btn-primary btn-sm" id="btnPlanInstallMobile">📲 安装手机端App</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadICS">📅 导入手机日历(.ics)</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadHTML">📄 下载离线计划表</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadMD">📝 导出Markdown</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanOpenSync">☁️ 手机/电脑同步</button>
+        </div>
+      </div>
+
       <div class="tabs">
         <button class="tab-btn ${planPhaseFilter === 'ALL' ? 'active' : ''}" data-pfilter="ALL">全部 4 阶段（25周）</button>
         ${phases.map(p => `
@@ -589,10 +690,40 @@
       cb.addEventListener("change", () => {
         const tid = row.dataset.taskId;
         state.completedTasks[tid] = cb.checked;
+        if (!state._meta) state._meta = structuredClone(defaultState._meta);
+        if (!state._meta.completedTasksTs) state._meta.completedTasksTs = {};
+        state._meta.completedTasksTs[tid] = Date.now();
         saveState();
         renderPlan();
       });
     });
+
+    el.querySelector("#btnPlanInstallMobile")?.addEventListener("click", () => {
+      if (deferredInstallPrompt) {
+        triggerPwaInstall();
+      } else {
+        openSyncModal("mobile");
+      }
+    });
+    el.querySelector("#btnPlanDownloadICS")?.addEventListener("click", () => {
+      if (!window.RK_SYNC) return;
+      const ics = window.RK_SYNC.generateStudyPlanICS(phases, state.examDate, state.completedTasks);
+      window.RK_SYNC.triggerDownload(`软考系统架构师25周计划_${state.examDate}.ics`, ics, "text/calendar;charset=utf-8");
+      showToast("📅 已下载日历文件(.ics)，在手机上点击即可一键导入系统日历！");
+    });
+    el.querySelector("#btnPlanDownloadHTML")?.addEventListener("click", () => {
+      if (!window.RK_SYNC) return;
+      const htmlDoc = window.RK_SYNC.generateStudyPlanHTML(phases, state.examDate, state.completedTasks);
+      window.RK_SYNC.triggerDownload(`软考系统架构师25周复习计划表.html`, htmlDoc, "text/html;charset=utf-8");
+      showToast("📄 已下载离线计划表（支持微信/手机浏览器直接看或打印PDF）");
+    });
+    el.querySelector("#btnPlanDownloadMD")?.addEventListener("click", () => {
+      if (!window.RK_SYNC) return;
+      const md = window.RK_SYNC.generateStudyPlanMarkdown(phases, state.examDate, state.completedTasks);
+      window.RK_SYNC.triggerDownload(`软考系统架构师25周复习计划表.md`, md, "text/markdown;charset=utf-8");
+      showToast("📝 已导出 Markdown 清单，可直接导入备忘录 / Notion / Obsidian");
+    });
+    el.querySelector("#btnPlanOpenSync")?.addEventListener("click", () => openSyncModal("cloud"));
 
     el.querySelectorAll("[data-week-quiz]").forEach(btn => {
       btn.addEventListener("click", () => {
@@ -696,9 +827,12 @@
     if (quizState.mode === "study") return;
 
     const isCorrect = optIdx === q.answer;
-    state.answers[q.id] = { choice: optIdx, correct: isCorrect };
+    state.answers[q.id] = { choice: optIdx, correct: isCorrect, ts: Date.now() };
     if (!isCorrect) {
       if (!state.wrongIds.includes(q.id)) state.wrongIds.push(q.id);
+      if (state._meta?.removedWrongIds) {
+        state._meta.removedWrongIds = state._meta.removedWrongIds.filter(id => id !== q.id);
+      }
     }
     saveState();
     renderQuiz();
@@ -953,6 +1087,9 @@
       });
       el.querySelector("#btnRemoveWrong")?.addEventListener("click", () => {
         state.wrongIds = state.wrongIds.filter(id => id !== q.id);
+        if (!state._meta) state._meta = structuredClone(defaultState._meta);
+        if (!state._meta.removedWrongIds) state._meta.removedWrongIds = [];
+        if (!state._meta.removedWrongIds.includes(q.id)) state._meta.removedWrongIds.push(q.id);
         saveState();
         showToast("✅ 太棒了！已从错题本移除");
         if (quizState.scope === "WRONG") rebuildQuizList();
@@ -1203,6 +1340,20 @@
           <p class="page-subtitle">针对软考最拉分的下午两科：真题拆解 + 论文 5 维智能审核评分与机考训练。</p>
         </div>
       </div>
+      <div class="plan-mobile-bar">
+        <div>
+          <strong style="font-size:14px;">📱 手机端离线下载 & 跨设备实时同步</strong>
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">支持安装为手机桌面 App、一键导入 iPhone/安卓日历提醒，或与电脑端双向同步勾选进度。</div>
+        </div>
+        <div class="plan-mobile-bar-actions">
+          <button class="btn btn-primary btn-sm" id="btnPlanInstallMobile">📲 安装手机端App</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadICS">📅 导入手机日历(.ics)</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadHTML">📄 下载离线计划表</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanDownloadMD">📝 导出Markdown</button>
+          <button class="btn btn-secondary btn-sm" id="btnPlanOpenSync">☁️ 手机/电脑同步</button>
+        </div>
+      </div>
+
       <div class="tabs">
         <button class="tab-btn ${caseEssayTab === 'cases' ? 'active' : ''}" data-cetab="cases">🎯 历年真题案例分析精讲（${cases.length}大主力真题）</button>
         <button class="tab-btn ${caseEssayTab === 'essay' ? 'active' : ''}" data-cetab="essay">✍️ 论文写作与 75 分制智能审核台</button>
@@ -1268,6 +1419,8 @@
     });
     el.querySelector("#essayEditor")?.addEventListener("input", (e) => {
       state.essayDraft = e.target.value;
+      if (!state._meta) state._meta = structuredClone(defaultState._meta);
+      state._meta.essayUpdatedAt = Date.now();
       saveState();
       const count = state.essayDraft.replace(/\s+/g, "").length;
       const pct = Math.min(100, Math.round((count / 2500) * 100));
@@ -1687,6 +1840,36 @@
 
     document.getElementById("sidebarBackdrop")?.addEventListener("click", closeDrawer);
 
+    document.getElementById("btnOpenSyncModal")?.addEventListener("click", () => {
+      closeDrawer();
+      openSyncModal("cloud");
+    });
+    document.getElementById("mobileSyncBtn")?.addEventListener("click", () => openSyncModal("cloud"));
+    document.getElementById("syncModalOverlay")?.addEventListener("click", (e) => {
+      if (e.target.id === "syncModalOverlay") closeSyncModal();
+    });
+
+    // 注册离线 Service Worker，使手机浏览器支持一键安装为独立 App
+    if ("serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)) {
+      navigator.serviceWorker.register("./sw.js").catch((err) => console.warn("SW register skipped:", err));
+    }
+
+    // 捕获安卓 Chrome/Edge 原生安装事件
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+
+    // 切回页面时自动从云端拉取另一台设备的新进度
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        const cfg = window.RK_SYNC?.loadSyncConfig();
+        if (cfg?.token && cfg?.gistId && cfg?.autoSync) {
+          runCloudSync(true);
+        }
+      }
+    });
+
     document.getElementById("btnShareLink")?.addEventListener("click", () => {
       if (window.location.protocol === "file:") {
         showToast("当前为本地离线打开，部署到公网后即可复制链接分享给他人");
@@ -1743,7 +1926,293 @@
       reader.readAsText(file);
     });
 
-    switchView("dashboard");
+    handleIncomingHash();
+
+    // 若已配置云端自动同步，启动时自动拉取合并
+    const initCfg = window.RK_SYNC?.loadSyncConfig();
+    if (initCfg?.token) {
+      updateSyncStatusBadge(initCfg.lastSyncAt ? `🟢 上次云同步 · ${initCfg.lastSyncAt}` : "🟢 已启用云同步");
+      if (initCfg.autoSync) runCloudSync(true);
+    }
+
+    if (!window.location.hash.includes("view=")) {
+      switchView(currentView || "dashboard");
+    }
+  }
+
+  // ==================== 手机端安装 & 跨设备同步中心弹窗 ====================
+  async function triggerPwaInstall() {
+    if (!deferredInstallPrompt) {
+      openSyncModal("mobile");
+      return;
+    }
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    if (outcome === "accepted") {
+      showToast("🎉 正在安装到手机桌面，请稍候...");
+      closeSyncModal();
+    }
+  }
+
+  function openSyncModal(tab = "cloud") {
+    syncModalTab = tab;
+    const overlay = document.getElementById("syncModalOverlay");
+    if (overlay) overlay.classList.add("show");
+    renderSyncModal();
+  }
+
+  function closeSyncModal() {
+    document.getElementById("syncModalOverlay")?.classList.remove("show");
+  }
+
+  function getBasePublicUrl() {
+    if (window.location.protocol === "file:") {
+      return "https://w13579xw.github.io/ruankao-architect/";
+    }
+    return window.location.origin + window.location.pathname;
+  }
+
+  function renderSyncModal() {
+    const box = document.getElementById("syncModalBody");
+    if (!box || !window.RK_SYNC) return;
+    const cfg = window.RK_SYNC.loadSyncConfig();
+    const isPaired = !!(cfg.token && cfg.gistId);
+
+    let panelHtml = "";
+    if (syncModalTab === "cloud") {
+      panelHtml = `
+        <div class="sync-section">
+          <h4>
+            <span>☁️ GitHub Gist 私有云全自动双向同步</span>
+            <span class="badge ${isPaired ? 'badge-green' : 'badge-gray'}">${isPaired ? '已连接' : '未配置'}</span>
+          </h4>
+          <p style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px;">
+            免费、私有、全自动！配置一次后，你在手机勾选复习计划、电脑刷题写论文，都会<strong>智能合并双向同步</strong>，永不互相覆盖。
+          </p>
+          <div style="display:grid;gap:8px;margin-bottom:10px;">
+            <label style="font-size:12.5px;font-weight:600;">
+              GitHub Token（仅需勾选 <code>gist</code> 权限，<a href="https://github.com/settings/tokens/new?scopes=gist&description=RuankaoArchitectSync" target="_blank" style="color:var(--primary);">点此 10 秒生成 ↗</a>）
+              <input type="password" id="syncTokenInput" class="select-input" style="width:100%;margin-top:4px;" placeholder="ghp_xxxxxxxxxxxx（仅保存在本机浏览器）" value="${escapeHtml(cfg.token)}" />
+            </label>
+            <label style="font-size:12.5px;font-weight:600;">
+              Gist ID（首次同步留空自动创建私有 Gist，后续自动记住）
+              <input type="text" id="syncGistIdInput" class="select-input" style="width:100%;margin-top:4px;" placeholder="首次留空即可自动创建" value="${escapeHtml(cfg.gistId)}" />
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" id="syncAutoCheck" ${cfg.autoSync ? "checked" : ""} />
+              <span>开启自动同步（每次打卡、勾选计划或刷题后 2 秒自动云端同步）</span>
+            </label>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" id="btnRunCloudSync" ${isCloudSyncing ? "disabled" : ""}>
+              ${isCloudSyncing ? "🔄 同步中..." : "🔄 保存并立即双向同步"}
+            </button>
+            ${isPaired ? `<button class="btn btn-success btn-sm" id="btnCopyCloudPairLink">📱 复制手机一键绑定链接</button>` : ""}
+            ${cfg.token ? `<button class="btn btn-danger-soft btn-sm" id="btnClearCloudSync">断开云同步</button>` : ""}
+          </div>
+          ${cfg.lastSyncAt ? `<div style="font-size:12px;color:var(--success);margin-top:8px;">✅ 上次同步时间：${escapeHtml(cfg.lastSyncAt)}</div>` : ""}
+          ${isPaired ? `<div style="font-size:12px;color:var(--text-muted);margin-top:6px;">💡 把「手机一键绑定链接」通过微信文件传输助手发给手机，点开即可自动绑定同一个私有云（Token 仅位于 # 锚点，不会经过任何第三方服务器）。</div>` : ""}
+        </div>
+      `;
+    } else if (syncModalTab === "link") {
+      const code = window.RK_SYNC.encodeSyncPayload(state, syncPlanOnlyMode);
+      const syncUrl = `${getBasePublicUrl()}#sync=${code}`;
+      panelHtml = `
+        <div class="sync-section">
+          <h4><span>📤 导出同步链接（免账号，发给手机点开即同步）</span></h4>
+          <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+            <button class="tab-btn ${syncPlanOnlyMode ? 'active' : ''}" id="btnSyncScopePlan" style="padding:5px 11px;font-size:12px;">📅 仅同步复习计划+打卡+扫盲（超短链接）</button>
+            <button class="tab-btn ${!syncPlanOnlyMode ? 'active' : ''}" id="btnSyncScopeAll" style="padding:5px 11px;font-size:12px;">📚 同步全部进度（含刷题/错题/收藏）</button>
+          </div>
+          <textarea class="sync-code-box" id="outSyncCodeBox" readonly>${escapeHtml(syncUrl)}</textarea>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" id="btnCopySyncUrl">📋 复制同步链接（发微信/手机打开）</button>
+            <button class="btn btn-secondary btn-sm" id="btnCopySyncCodeOnly">复制纯口令</button>
+          </div>
+        </div>
+
+        <div class="sync-section">
+          <h4><span>📥 导入另一台设备的同步口令 / 链接</span></h4>
+          <textarea class="sync-code-box" id="inSyncCodeBox" placeholder="把另一台电脑或手机生成的同步链接或同步口令粘贴到这里..."></textarea>
+          <div style="margin-top:8px;">
+            <button class="btn btn-success btn-sm" id="btnApplySyncCode">✅ 智能合并导入进度</button>
+          </div>
+        </div>
+      `;
+    } else {
+      panelHtml = `
+        <div class="sync-section">
+          <h4><span>📲 将复习计划与题库安装为手机桌面 App（离线可用）</span></h4>
+          ${deferredInstallPrompt ? `
+            <div style="margin-bottom:12px;">
+              <button class="btn btn-success" id="btnModalPwaInstall" style="width:100%;">📲 立即一键安装到手机桌面</button>
+            </div>
+          ` : ""}
+          <div style="display:grid;gap:8px;font-size:13px;color:var(--text-secondary);">
+            <div style="background:var(--surface);padding:10px 12px;border-radius:8px;border:1px solid var(--border);">
+              <strong style="color:var(--text);">🍎 iPhone / iPad（Safari 浏览器）：</strong><br/>
+              1. 用自带 <strong>Safari</strong> 打开本站网址；<br/>
+              2. 点击底部中间的 <strong>「分享 ↑」</strong> 图标 → 下滑点击 <strong>「添加到主屏幕」</strong>；<br/>
+              3. 桌面即出现蓝色「架」App 图标，全屏打开且支持断网离线刷题与打卡！
+            </div>
+            <div style="background:var(--surface);padding:10px 12px;border-radius:8px;border:1px solid var(--border);">
+              <strong style="color:var(--text);">🤖 安卓 / 鸿蒙手机（Chrome / Edge / 系统浏览器）：</strong><br/>
+              1. 若在微信中打开，先点右上角 <strong>「…」→ 在浏览器打开</strong>；<br/>
+              2. 点击浏览器菜单中的 <strong>「添加到主屏幕 / 安装应用」</strong>，即可在桌面生成独立 App！
+            </div>
+          </div>
+        </div>
+
+        <div class="sync-section">
+          <h4><span>📥 下载 25 周复习计划到手机日历或本地文档</span></h4>
+          <p style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px;">
+            按你的目标考试日期（<strong>${escapeHtml(state.examDate)}</strong>）自动倒推 25 周日程，并附带你当前的勾选完成状态：
+          </p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" id="btnModalICS">📅 导入手机日历 (.ics)</button>
+            <button class="btn btn-secondary btn-sm" id="btnModalHTML">📄 离线计划网页 (.html)</button>
+            <button class="btn btn-secondary btn-sm" id="btnModalMD">📝 备忘录清单 (.md)</button>
+          </div>
+        </div>
+      `;
+    }
+
+    box.innerHTML = `
+      <div class="modal-head">
+        <div>
+          <strong style="font-size:17px;">📱 手机端下载与跨设备信息同步</strong>
+        </div>
+        <button class="modal-close" id="btnCloseSyncModal" aria-label="关闭">✕</button>
+      </div>
+      <div class="tabs" style="margin-bottom:14px;">
+        <button class="tab-btn ${syncModalTab === 'cloud' ? 'active' : ''}" data-stab="cloud">☁️ 云端自动同步</button>
+        <button class="tab-btn ${syncModalTab === 'link' ? 'active' : ''}" data-stab="link">🔗 免账号口令同步</button>
+        <button class="tab-btn ${syncModalTab === 'mobile' ? 'active' : ''}" data-stab="mobile">📲 手机App与计划下载</button>
+      </div>
+      ${panelHtml}
+    `;
+
+    box.querySelector("#btnCloseSyncModal")?.addEventListener("click", closeSyncModal);
+    box.querySelectorAll("[data-stab]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        syncModalTab = btn.dataset.stab;
+        renderSyncModal();
+      });
+    });
+
+    // Cloud Sync events
+    box.querySelector("#btnRunCloudSync")?.addEventListener("click", () => {
+      const nextCfg = {
+        ...cfg,
+        token: box.querySelector("#syncTokenInput")?.value.trim() || "",
+        gistId: box.querySelector("#syncGistIdInput")?.value.trim() || "",
+        autoSync: !!box.querySelector("#syncAutoCheck")?.checked
+      };
+      window.RK_SYNC.saveSyncConfig(nextCfg);
+      runCloudSync(false);
+    });
+    box.querySelector("#btnCopyCloudPairLink")?.addEventListener("click", () => {
+      const pairCode = window.RK_SYNC.encodeCloudPairPayload(cfg);
+      const url = `${getBasePublicUrl()}#cloud=${pairCode}`;
+      navigator.clipboard?.writeText(url).then(() => {
+        showToast("📱 已复制手机一键绑定链接！发到手机点开即自动同步");
+      }).catch(() => showToast("请手动复制链接"));
+    });
+    box.querySelector("#btnClearCloudSync")?.addEventListener("click", () => {
+      if (confirm("确定断开本机云同步配置吗？（不会删除本地进度，也不会删除 GitHub Gist）")) {
+        window.RK_SYNC.saveSyncConfig({ token: "", gistId: "", autoSync: true, lastSyncAt: "" });
+        updateSyncStatusBadge("进度独立存于本机，支持云端/口令跨设备同步");
+        renderSyncModal();
+        showToast("已断开云同步");
+      }
+    });
+
+    // Link / Code Sync events
+    box.querySelector("#btnSyncScopePlan")?.addEventListener("click", () => { syncPlanOnlyMode = true; renderSyncModal(); });
+    box.querySelector("#btnSyncScopeAll")?.addEventListener("click", () => { syncPlanOnlyMode = false; renderSyncModal(); });
+    box.querySelector("#btnCopySyncUrl")?.addEventListener("click", () => {
+      const val = box.querySelector("#outSyncCodeBox")?.value || "";
+      navigator.clipboard?.writeText(val).then(() => showToast("📋 已复制同步链接！发送到手机点开即自动合并进度"));
+    });
+    box.querySelector("#btnCopySyncCodeOnly")?.addEventListener("click", () => {
+      const code = window.RK_SYNC.encodeSyncPayload(state, syncPlanOnlyMode);
+      navigator.clipboard?.writeText(code).then(() => showToast("📋 已复制纯同步口令"));
+    });
+    box.querySelector("#btnApplySyncCode")?.addEventListener("click", () => {
+      const raw = (box.querySelector("#inSyncCodeBox")?.value || "").trim();
+      if (!raw) { showToast("请先粘贴同步链接或口令"); return; }
+      try {
+        const match = raw.match(/#sync=([A-Za-z0-9\-_]+)/);
+        const code = match ? match[1] : raw;
+        const incoming = window.RK_SYNC.decodeSyncPayload(code);
+        state = window.RK_SYNC.mergeStates(state, incoming);
+        saveState();
+        updateGlobalCounters();
+        switchView(currentView);
+        closeSyncModal();
+        showToast("✅ 已智能合并同步进度（无覆盖丢失）！");
+      } catch (e) {
+        showToast("❌ 同步口令格式无效，请检查是否复制完整");
+      }
+    });
+
+    // Mobile install & Plan export events
+    box.querySelector("#btnModalPwaInstall")?.addEventListener("click", triggerPwaInstall);
+    box.querySelector("#btnModalICS")?.addEventListener("click", () => {
+      const ics = window.RK_SYNC.generateStudyPlanICS(window.STUDY_PHASES || [], state.examDate, state.completedTasks);
+      window.RK_SYNC.triggerDownload(`软考系统架构师25周计划_${state.examDate}.ics`, ics, "text/calendar;charset=utf-8");
+      showToast("📅 日历文件已下载，在手机点击即可导入系统日历");
+    });
+    box.querySelector("#btnModalHTML")?.addEventListener("click", () => {
+      const htmlDoc = window.RK_SYNC.generateStudyPlanHTML(window.STUDY_PHASES || [], state.examDate, state.completedTasks);
+      window.RK_SYNC.triggerDownload(`软考系统架构师25周复习计划表.html`, htmlDoc, "text/html;charset=utf-8");
+      showToast("📄 离线计划表已下载");
+    });
+    box.querySelector("#btnModalMD")?.addEventListener("click", () => {
+      const md = window.RK_SYNC.generateStudyPlanMarkdown(window.STUDY_PHASES || [], state.examDate, state.completedTasks);
+      window.RK_SYNC.triggerDownload(`软考系统架构师25周复习计划表.md`, md, "text/markdown;charset=utf-8");
+      showToast("📝 Markdown 计划清单已导出");
+    });
+  }
+
+  function handleIncomingHash() {
+    const hash = window.location.hash || "";
+    if (!hash) return;
+
+    if (hash.startsWith("#sync=") && window.RK_SYNC) {
+      try {
+        const code = hash.slice("#sync=".length);
+        const incoming = window.RK_SYNC.decodeSyncPayload(code);
+        state = window.RK_SYNC.mergeStates(state, incoming);
+        saveState();
+        updateGlobalCounters();
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+        showToast("✅ 已自动从同步链接合并跨设备复习进度！");
+      } catch (e) {
+        console.warn("Sync hash failed:", e);
+      }
+      return;
+    }
+
+    if (hash.startsWith("#cloud=") && window.RK_SYNC) {
+      try {
+        const pairCode = hash.slice("#cloud=".length);
+        const newCfg = window.RK_SYNC.decodeCloudPairPayload(pairCode);
+        window.RK_SYNC.saveSyncConfig(newCfg);
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+        showToast("☁️ 已一键绑定私有云同步，正在拉取最新进度...");
+        runCloudSync(false);
+      } catch (e) {
+        console.warn("Cloud pair hash failed:", e);
+      }
+      return;
+    }
+
+    const viewMatch = hash.match(/view=([a-z-]+)/);
+    if (viewMatch && ["dashboard", "beginner", "plan", "quiz", "case-essay", "materials"].includes(viewMatch[1])) {
+      switchView(viewMatch[1]);
+    }
   }
 
   document.addEventListener("DOMContentLoaded", init);

@@ -1,16 +1,45 @@
 {
+  "id": "./index.html",
   "name": "软考高级 · 系统架构设计师零基础备考站",
   "short_name": "架构师备考",
-  "description": "2027年5月软考系统架构设计师零基础通关备考站：25周计划、扫盲课、197道真题刷题、10道案例精讲与26道论文智能审核",
+  "description": "2027年5月软考系统架构设计师零基础通关备考站：25周计划、扫盲课、197道真题刷题、10道案例精讲、26道论文智能审核与跨设备同步",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#F4F6FA",
   "theme_color": "#2563EB",
   "icons": [
     {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
       "src": "favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "25周复习计划",
+      "short_name": "复习计划",
+      "url": "./index.html#view=plan",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "刷题与模考",
+      "short_name": "刷题",
+      "url": "./index.html#view=quiz",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }
