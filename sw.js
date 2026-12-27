@@ -1,5 +1,5 @@
 // 软考高级系统架构设计师备考站 - 离线缓存 Service Worker（支持手机端安装为独立 App）
-const CACHE_NAME = "rk-architect-pwa-v2";
+const CACHE_NAME = "rk-architect-pwa-v3";
 const ASSETS = [
   "./",
   "./index.html",

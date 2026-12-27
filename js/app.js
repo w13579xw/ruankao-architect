@@ -261,6 +261,7 @@
           </button>
           <button class="btn btn-glass" id="btnQuickBeginner">🧭 先看零基础扫盲</button>
           <button class="btn btn-glass" id="btnQuickQuiz">✍️ 刷软工入门题</button>
+          <button class="btn btn-glass" id="btnDashInstallApp">📲 安装手机端App</button>
         </div>
       </div>
 
@@ -356,6 +357,10 @@
       quizState.scope = "BEGINNER";
       rebuildQuizList();
       switchView("quiz");
+    });
+    el.querySelector("#btnDashInstallApp")?.addEventListener("click", () => {
+      if (deferredInstallPrompt) triggerPwaInstall();
+      else openSyncModal("mobile");
     });
     el.querySelector("#btnGoPlan")?.addEventListener("click", () => switchView("plan"));
     el.querySelector("#btnStartMiniMock")?.addEventListener("click", () => {
@@ -1843,6 +1848,10 @@
     document.getElementById("btnOpenSyncModal")?.addEventListener("click", () => {
       closeDrawer();
       openSyncModal("cloud");
+    });
+    document.getElementById("mobileInstallBtn")?.addEventListener("click", () => {
+      if (deferredInstallPrompt) triggerPwaInstall();
+      else openSyncModal("mobile");
     });
     document.getElementById("mobileSyncBtn")?.addEventListener("click", () => openSyncModal("cloud"));
     document.getElementById("syncModalOverlay")?.addEventListener("click", (e) => {
