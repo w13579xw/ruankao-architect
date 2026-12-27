@@ -1,0 +1,79 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Sync Web Assets & App Icons into Android Project
+        run: |
+          mkdir -p android-app/app/src/main/assets
+          cp index.html favicon.svg manifest.json icon-192.png icon-512.png android-app/app/src/main/assets/
+          cp -r css js android-app/app/src/main/assets/
+          mkdir -p android-app/app/src/main/res/mipmap-xxhdpi android-app/app/src/main/res/mipmap-xxxhdpi
+          cp icon-192.png android-app/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          cp icon-512.png android-app/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+
+      - name: Generate Release Signing Keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/release.jks" \
+            -storetype PKCS12 \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias ruankao \
+            -storepass ruankao2027 -keypass ruankao2027 \
+            -dname "CN=RuankaoArchitect, OU=Study, O=Ruankao, L=Beijing, S=Beijing, C=CN"
+
+      - name: Build Signed Release APK
+        working-directory: android-app
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ruankao2027
+          KEY_ALIAS: ruankao
+          KEY_PASSWORD: ruankao2027
+        run: gradle assembleRelease --no-daemon
+
+      - name: Prepare APK artifact
+        run: |
+          cp android-app/app/build/outputs/apk/release/app-release.apk ruankao-architect.apk
+          ls -lh ruankao-architect.apk
+
+      - name: Upload APK Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ruankao-architect-apk
+          path: ruankao-architect.apk
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: "软考系统架构师备考站 · 安卓安装包 (v1.0.0)"
+          body: |
+            ### 🤖 软考高级系统架构设计师 · 安卓原生安装包
+            - **完全离线可用**：内置 25 周复习计划、6 节零基础软工扫盲课、18 张易混淆卡片、197 道真题题库、10 道案例精讲与 26 道近三年论文真题 75 分制审核台。
+            - **跨设备同步**：在 App 内点击右上角「☁️ 同步」，支持 **GitHub Gist 私有云全自动双向同步** 或 **免账号同步口令**，与电脑网页版实时互通进度。
+            - **日历导出**：支持一键保存 25 周 `.ics` 日历提醒到手机 `Download/RuankaoArchitect/` 目录。
+          files: ruankao-architect.apk
+          make_latest: true

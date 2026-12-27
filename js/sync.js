@@ -441,6 +441,14 @@ ${sections}
   }
 
   function triggerDownload(filename, content, mimeType) {
+    if (window.AndroidBridge && typeof window.AndroidBridge.saveFile === "function") {
+      try {
+        window.AndroidBridge.saveFile(filename, content, mimeType || "application/octet-stream");
+        return;
+      } catch (e) {
+        console.warn("AndroidBridge.saveFile failed, fallback to blob:", e);
+      }
+    }
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
