@@ -189,13 +189,115 @@
     };
   }
 
-  function encodeCloudPairPayload(cfg) {
-    return toBase64Url(JSON.stringify({ v: 1, tk: cfg.token, gid: cfg.gistId }));
+  function bytesToBase64Url(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
-  function decodeCloudPairPayload(encoded) {
-    const obj = JSON.parse(fromBase64Url(encoded.trim()));
-    if (!obj || !obj.tk || !obj.gid) throw new Error("云同步绑定码无效");
+  function base64UrlToBytes(b64url) {
+    let b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  function generatePairPin() {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
+  }
+
+  async function deriveAesKey(passphrase, salt) {
+    if (!crypto || !crypto.subtle) {
+      throw new Error("当前浏览器环境不支持 Web Crypto 加密，请在 HTTPS 页面打开或在两台设备分别输入 Token");
+    }
+    const baseKey = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(passphrase),
+      "PBKDF2",
+      false,
+      ["deriveKey"]
+    );
+    return crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+      baseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  // 安全升级：使用 AES-256-GCM + PBKDF2-SHA256 加密 Token，并强制 15 分钟有效期（不再使用裸 Base64）
+  async function encryptCloudPairCode(cfg, passphrase, ttlMinutes = 15) {
+    const pin = String(passphrase || "").trim();
+    if (pin.length < 6) throw new Error("临时配对口令至少需要 6 位");
+    if (!cfg || !cfg.token || !cfg.gistId) throw new Error("请先完成一次云端同步后再生成加密绑定码");
+
+    const now = Date.now();
+    const payload = JSON.stringify({
+      v: 2,
+      tk: cfg.token,
+      gid: cfg.gistId,
+      iat: now,
+      exp: now + ttlMinutes * 60 * 1000
+    });
+
+    const salt = new Uint8Array(16);
+    const iv = new Uint8Array(12);
+    crypto.getRandomValues(salt);
+    crypto.getRandomValues(iv);
+
+    const key = await deriveAesKey(pin, salt);
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv },
+      key,
+      new TextEncoder().encode(payload)
+    );
+    const cipherBytes = new Uint8Array(cipherBuf);
+    const packed = new Uint8Array(salt.length + iv.length + cipherBytes.length);
+    packed.set(salt, 0);
+    packed.set(iv, salt.length);
+    packed.set(cipherBytes, salt.length + iv.length);
+
+    return {
+      code: "RKENC2." + bytesToBase64Url(packed),
+      expiresAt: now + ttlMinutes * 60 * 1000
+    };
+  }
+
+  async function decryptCloudPairCode(rawCode, passphrase) {
+    const trimmed = String(rawCode || "").trim();
+    const pin = String(passphrase || "").trim();
+    if (!trimmed.startsWith("RKENC2.")) {
+      throw new Error("出于安全考虑，仅支持新版 AES 加密绑定码（RKENC2.开头），旧版未加密链接已停用");
+    }
+    if (pin.length < 6) throw new Error("请输入 6 位以上临时配对口令");
+
+    const packed = base64UrlToBytes(trimmed.slice("RKENC2.".length));
+    if (packed.length < 44) throw new Error("加密绑定码不完整，请检查是否复制全");
+
+    const salt = packed.slice(0, 16);
+    const iv = packed.slice(16, 28);
+    const cipherBytes = packed.slice(28);
+
+    const key = await deriveAesKey(pin, salt);
+    let plainBuf;
+    try {
+      plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipherBytes);
+    } catch {
+      throw new Error("口令错误或绑定码已损坏，解密失败");
+    }
+
+    const obj = JSON.parse(new TextDecoder().decode(plainBuf));
+    if (!obj || obj.v !== 2 || !obj.tk || !obj.gid) {
+      throw new Error("绑定码内容无效");
+    }
+    if (!obj.exp || Date.now() > Number(obj.exp)) {
+      throw new Error("该加密绑定码已超过 15 分钟有效期，请在原设备重新生成");
+    }
     return { token: obj.tk, gistId: obj.gid, autoSync: true, lastSyncAt: "" };
   }
 
@@ -466,8 +568,9 @@ ${sections}
     mergeStates,
     encodeSyncPayload,
     decodeSyncPayload,
-    encodeCloudPairPayload,
-    decodeCloudPairPayload,
+    generatePairPin,
+    encryptCloudPairCode,
+    decryptCloudPairCode,
     syncWithGist,
     generateStudyPlanICS,
     generateStudyPlanMarkdown,

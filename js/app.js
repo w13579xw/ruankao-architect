@@ -77,6 +77,7 @@
   let cloudSyncTimer = null;
   let isCloudSyncing = false;
   let syncPlanOnlyMode = true;
+  let generatedEncryptedPair = null; // { code, pin, expiresAtStr }
 
   function isAndroidApp() {
     return !!(window.AndroidBridge || /RuankaoAndroidApp/i.test(navigator.userAgent || ""));
@@ -1997,20 +1998,39 @@
             <button class="btn btn-primary btn-sm" id="btnRunCloudSync" ${isCloudSyncing ? "disabled" : ""}>
               ${isCloudSyncing ? "🔄 同步中..." : "🔄 保存并立即双向同步"}
             </button>
-            ${isPaired ? `<button class="btn btn-success btn-sm" id="btnCopyCloudPairLink">📋 复制安卓端一键绑定码</button>` : ""}
+            ${isPaired ? `<button class="btn btn-success btn-sm" id="btnGenEncryptedPair">🔐 生成 15 分钟加密绑定码</button>` : ""}
             ${cfg.token ? `<button class="btn btn-danger-soft btn-sm" id="btnClearCloudSync">断开云同步</button>` : ""}
           </div>
           ${cfg.lastSyncAt ? `<div style="font-size:12px;color:var(--success);margin-top:8px;">✅ 上次同步时间：${escapeHtml(cfg.lastSyncAt)}</div>` : ""}
+          ${generatedEncryptedPair ? `
+            <div style="margin-top:12px;padding:12px;border-radius:10px;background:var(--surface);border:1px solid var(--success);">
+              <div style="font-size:13px;font-weight:700;color:var(--success);margin-bottom:6px;">
+                🔐 已生成 AES-256-GCM 加密绑定码（有效期至 ${escapeHtml(generatedEncryptedPair.expiresAtStr)}）
+              </div>
+              <div style="font-size:13px;margin-bottom:6px;">
+                临时配对口令：<strong style="font-size:18px;letter-spacing:2px;color:var(--primary);">${escapeHtml(generatedEncryptedPair.pin)}</strong>
+                <span style="font-size:12px;color:var(--text-muted);">（请单独记住口令，不要和密文发给他人）</span>
+              </div>
+              <textarea class="sync-code-box" id="outEncryptedPairBox" readonly style="min-height:58px;">${escapeHtml(generatedEncryptedPair.code)}</textarea>
+              <div style="margin-top:6px;">
+                <button class="btn btn-primary btn-sm" id="btnCopyEncryptedPair">📋 仅复制加密密文</button>
+              </div>
+            </div>
+          ` : ""}
+          <div style="font-size:12px;color:var(--warning);margin-top:8px;line-height:1.5;">
+            ⚠️ <strong>安全提醒：</strong>最稳妥的方式是在自己的两台设备分别粘贴 Token，或使用 JSON 备份；切勿把任何 Token 或绑定码当普通链接分享给他人。如不慎外发，请立刻前往 GitHub 撤销并重新生成 Token。
+          </div>
         </div>
 
         <div class="sync-section">
-          <h4><span>📲 在安卓 App 中快捷粘贴绑定码（免手输 Token）</span></h4>
+          <h4><span>🔓 在另一台设备/安卓 App 解密绑定（需配对口令）</span></h4>
           <p style="font-size:12.5px;color:var(--text-secondary);margin-bottom:8px;">
-            在电脑端配置好云同步后点「复制安卓端一键绑定码」发到手机，粘贴到下方即可秒绑同一个云端进度：
+            粘贴上面生成的 <code>RKENC2.</code> 开头加密密文，并输入 6 位临时口令（15 分钟内有效）：
           </p>
-          <textarea class="sync-code-box" id="inCloudPairBox" style="min-height:54px;" placeholder="粘贴电脑端复制的 #cloud=... 绑定链接或绑定码..."></textarea>
-          <div style="margin-top:8px;">
-            <button class="btn btn-success btn-sm" id="btnApplyCloudPair">⚡ 立即绑定并同步</button>
+          <textarea class="sync-code-box" id="inCloudPairBox" style="min-height:54px;" placeholder="粘贴 RKENC2. 开头的加密绑定码..."></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center;">
+            <input type="text" id="inCloudPairPin" class="select-input" style="width:160px;" placeholder="输入6位配对口令" maxlength="32" />
+            <button class="btn btn-success btn-sm" id="btnApplyCloudPair">🔓 解密绑定并同步</button>
           </div>
         </div>
       `;
@@ -2107,28 +2127,41 @@
       window.RK_SYNC.saveSyncConfig(nextCfg);
       runCloudSync(false);
     });
-    box.querySelector("#btnCopyCloudPairLink")?.addEventListener("click", () => {
-      const pairCode = window.RK_SYNC.encodeCloudPairPayload(cfg);
-      const url = `${getBasePublicUrl()}#cloud=${pairCode}`;
-      copyTextSafe(url, "📋 已复制一键绑定码！发给手机/安卓 App 粘贴即可自动同步");
-    });
-    box.querySelector("#btnApplyCloudPair")?.addEventListener("click", () => {
-      const raw = (box.querySelector("#inCloudPairBox")?.value || "").trim();
-      if (!raw) { showToast("请先粘贴绑定链接或绑定码"); return; }
+    box.querySelector("#btnGenEncryptedPair")?.addEventListener("click", async () => {
       try {
-        const match = raw.match(/#cloud=([A-Za-z0-9\-_]+)/);
-        const code = match ? match[1] : raw;
-        const newCfg = window.RK_SYNC.decodeCloudPairPayload(code);
+        const pin = window.RK_SYNC.generatePairPin();
+        const { code, expiresAt } = await window.RK_SYNC.encryptCloudPairCode(cfg, pin, 15);
+        const expStr = new Date(expiresAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+        generatedEncryptedPair = { code, pin, expiresAtStr: expStr };
+        renderSyncModal();
+        showToast("🔐 已生成 15 分钟有效加密绑定码，请同时记住 6 位口令");
+      } catch (e) {
+        showToast("❌ " + (e.message || "生成失败"));
+      }
+    });
+    box.querySelector("#btnCopyEncryptedPair")?.addEventListener("click", () => {
+      const val = box.querySelector("#outEncryptedPairBox")?.value || "";
+      copyTextSafe(val, "📋 已复制加密密文（不含口令），请在另一台设备输入 6 位口令解密");
+    });
+    box.querySelector("#btnApplyCloudPair")?.addEventListener("click", async () => {
+      const raw = (box.querySelector("#inCloudPairBox")?.value || "").trim();
+      const pin = (box.querySelector("#inCloudPairPin")?.value || "").trim();
+      if (!raw) { showToast("请先粘贴 RKENC2. 开头的加密绑定码"); return; }
+      if (!pin) { showToast("请输入 6 位临时配对口令"); return; }
+      try {
+        const newCfg = await window.RK_SYNC.decryptCloudPairCode(raw, pin);
         window.RK_SYNC.saveSyncConfig(newCfg);
-        showToast("☁️ 绑定成功，正在拉取云端进度...");
+        generatedEncryptedPair = null;
+        showToast("🔓 解密绑定成功，正在拉取云端进度...");
         runCloudSync(false);
-      } catch {
-        showToast("❌ 绑定码格式无效，请检查是否复制完整");
+      } catch (e) {
+        showToast("❌ " + (e.message || "解密失败，请检查密文与口令"));
       }
     });
     box.querySelector("#btnClearCloudSync")?.addEventListener("click", () => {
       if (confirm("确定断开本机云同步配置吗？（不会删除本地进度，也不会删除 GitHub Gist）")) {
         window.RK_SYNC.saveSyncConfig({ token: "", gistId: "", autoSync: true, lastSyncAt: "" });
+        generatedEncryptedPair = null;
         updateSyncStatusBadge("进度独立存于本机，支持云端/口令跨设备同步");
         renderSyncModal();
         showToast("已断开云同步");
@@ -2201,17 +2234,9 @@
       return;
     }
 
-    if (hash.startsWith("#cloud=") && window.RK_SYNC) {
-      try {
-        const pairCode = hash.slice("#cloud=".length);
-        const newCfg = window.RK_SYNC.decodeCloudPairPayload(pairCode);
-        window.RK_SYNC.saveSyncConfig(newCfg);
-        history.replaceState(null, "", window.location.pathname + window.location.search);
-        showToast("☁️ 已一键绑定私有云同步，正在拉取最新进度...");
-        runCloudSync(false);
-      } catch (e) {
-        console.warn("Cloud pair hash failed:", e);
-      }
+    if (hash.startsWith("#cloud=")) {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      showToast("⚠️ 出于安全考虑，已停用 URL 传递 Token；请使用「🔐 15分钟加密绑定码」或在各设备分别输入 Token");
       return;
     }
 

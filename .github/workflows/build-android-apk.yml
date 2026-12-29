@@ -15,6 +15,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify Fixed Signing Keystore Secret
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::缺少固定签名密钥 Secrets（ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD）。为防止生成随机签名密钥导致旧版 APK 无法覆盖升级，已中止发布！请先在仓库 Settings -> Secrets and variables -> Actions 中配置固定密钥后再运行。"
+            exit 1
+          fi
+
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
@@ -35,23 +47,24 @@ jobs:
           cp icon-192.png android-app/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
           cp icon-512.png android-app/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
 
-      - name: Generate Release Signing Keystore
+      - name: Restore Fixed Release Signing Keystore & Compute Version
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/release.jks" \
-            -storetype PKCS12 \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias ruankao \
-            -storepass ruankao2027 -keypass ruankao2027 \
-            -dname "CN=RuankaoArchitect, OU=Study, O=Ruankao, L=Beijing, S=Beijing, C=CN"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/release.jks"
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+          echo "ANDROID_VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "ANDROID_VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "Using versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK with Auto-Incrementing Version
         working-directory: android-app
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
-          KEYSTORE_PASSWORD: ruankao2027
-          KEY_ALIAS: ruankao
-          KEY_PASSWORD: ruankao2027
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon
 
       - name: Prepare APK artifact
@@ -68,12 +81,12 @@ jobs:
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
-          name: "软考系统架构师备考站 · 安卓安装包 (v1.0.0)"
+          tag_name: v${{ env.ANDROID_VERSION_NAME }}
+          name: "软考系统架构师备考站 · 安卓安装包 (v${{ env.ANDROID_VERSION_NAME }})"
           body: |
-            ### 🤖 软考高级系统架构设计师 · 安卓原生安装包
-            - **完全离线可用**：内置 25 周复习计划、6 节零基础软工扫盲课、18 张易混淆卡片、197 道真题题库、10 道案例精讲与 26 道近三年论文真题 75 分制审核台。
-            - **跨设备同步**：在 App 内点击右上角「☁️ 同步」，支持 **GitHub Gist 私有云全自动双向同步** 或 **免账号同步口令**，与电脑网页版实时互通进度。
-            - **日历导出**：支持一键保存 25 周 `.ics` 日历提醒到手机 `Download/RuankaoArchitect/` 目录。
+            ### 🤖 软考高级系统架构设计师 · 安卓原生安装包（固定密钥签名版）
+            - **版本号**：`v${{ env.ANDROID_VERSION_NAME }}`（`versionCode=${{ env.ANDROID_VERSION_CODE }}`），使用固定持久签名密钥，后续更新支持直接覆盖升级、保留本地学习数据。
+            - **⚠️ 从早期 v1.0.0 升级提示**：早期 v1.0.0 使用的是临时签名密钥，首次升级到本固定密钥版前，请务必先在旧版 App 内点击左下角「💾 备份」导出 JSON 学习进度，再安装新版并「📂 恢复」。
+            - **安全同步**：云端同步绑定码已升级为 AES-256-GCM 加密 + 6 位临时口令 + 15 分钟自动过期。
           files: ruankao-architect.apk
           make_latest: true

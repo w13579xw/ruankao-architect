@@ -2,3 +2,9 @@
 Thumbs.db
 desktop.ini
 *.log
+*.jks
+*.keystore
+*.p12
+android-app/app/build/
+android-app/.gradle/
+android-app/app/src/main/assets/
